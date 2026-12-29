@@ -37,7 +37,7 @@ $('#regeln').append(...[
   `Verkauf bei +${R.ZIEL * 100} %, bei −${(-R.STOP * 100).toFixed(0)} %, bei ${R.NACHZIEH * 100} % unter dem Höchststand (ab +${R.NACHZIEH_AB * 100} %) oder nach ${R.MAX_HALTEN / 60000} Minuten.`,
   `Jeder Auftrag wird frühestens ${R.VERZUG / 1000} Sekunden nach dem Signal zum dann gültigen Kurs ausgeführt.`,
   `Kosten je Kauf oder Verkauf: ${R.GEBUEHR * 100} % Gebühr, ${R.RUTSCH * 100} % Kursabweichung und ${R.NETZ_EUR} € Netzgebühr (geschätzt).`,
-  'Der Zufalls-Bot kauft zum gleichen Zeitpunkt einen zufälligen Coin. Schlägt die Strategie ihn nicht, taugt sie nichts.',
+  'Der Zufalls-Bot kauft zum gleichen Zeitpunkt einen zufälligen anderen Coin. Schlägt die Strategie ihn nicht, taugt sie nichts.',
 ].map((t) => el('li', '', t)));
 function bild(v) {
   const B = 640, Hh = 240, l = 40, werte = v.flatMap((p) => p.slice(1)).concat(R.START_EUR);

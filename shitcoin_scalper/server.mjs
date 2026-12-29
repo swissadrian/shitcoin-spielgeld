@@ -1,13 +1,14 @@
 // Dauerlauf: fragt Kurse ab, rechnet, zeigt die Seite in Home Assistant. Kann nichts kaufen, kennt keine Wallet.
 import http from 'node:http';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { neuerZustand, leseCoin, merke, schritt, grundfilter } from './logik.mjs';
+import { VERSION, neuerZustand, leseCoin, merke, schritt, grundfilter } from './logik.mjs';
 
 const DATEN = process.env.DATEN || '/data', DATEI = `${DATEN}/zustand.json`, ORT = new URL('.', import.meta.url);
 const lese = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const schluessel = String(lese(`${DATEN}/options.json`)?.jupiter_schluessel || '').trim();
 const TAKT = schluessel ? 1050 : 2100; // erlaubt sind 1 bzw. 0,5 Anfragen pro Sekunde
-let z = lese(DATEI) || neuerZustand(Date.now());
+let z = lese(DATEI);
+if (z?.version !== VERSION) z = neuerZustand(Date.now());
 const coins = new Map(), reihen = new Map();
 const status = { takt: TAKT, letzterKurs: 0, beobachtet: 0, brauchbar: 0, signale: 0, fehler: null };
 const log = (...a) => console.log(new Date().toISOString(), ...a);

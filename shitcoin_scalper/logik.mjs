@@ -3,7 +3,7 @@ const S = 1000, MIN = 60 * S, STD = 60 * MIN;
 export const R = {
   START_EUR: 83,
   // Welche Coins überhaupt in Frage kommen
-  MIN_LIQ: 30_000, MIN_VOL5: 10_000, MIN_TRADES5: 50, MIN_HAENDLER5: 25, MIN_ALTER: 3 * MIN, MAX_ALTER: 7 * 24 * STD, MAX_FDV: 50_000_000,
+  MIN_LIQ: 5_000, MIN_VOL5: 2_000, MIN_TRADES5: 30, MIN_HAENDLER5: 15, MIN_ALTER: 3 * MIN, MAX_ALTER: 7 * 24 * STD, MAX_FDV: 50_000_000,
   MAX_TOPHALTER: 30, MAX_ERSTELLER: 10,
   // Signal
   ANSTIEG_30S: 0.02, ANSTIEG_60S: 0.03, ANSTIEG_MAX: 0.25, KAUFDRUCK: 1.2,
@@ -16,8 +16,9 @@ export const R = {
 };
 const LUECKE = 15 * S, PUNKT = 5 * MIN, MAX_PUNKTE = 2000, MAX_TRADES = 300;
 
+export const VERSION = 3; // erhöhen, wenn neue Regeln einen neuen Start verlangen
 export const neuesKonto = () => ({ bar: R.START_EUR, pos: [], wartend: [], trades: [], sperre: {}, kosten: 0, n: 0, gewonnen: 0 });
-export const neuerZustand = (jetzt) => ({ version: 2, gestartet: jetzt, btcStart: null, btcEur: null, eurUsd: null, letzterKauf: 0,
+export const neuerZustand = (jetzt) => ({ version: VERSION, gestartet: jetzt, btcStart: null, btcEur: null, eurUsd: null, letzterKauf: 0,
   konten: { strategie: neuesKonto(), zufall: neuesKonto() }, verlauf: [] });
 
 const zahl = (x) => Number.isFinite(Number(x)) ? Number(x) : 0;
@@ -113,10 +114,11 @@ export function schritt(z, { kurse, coins, reihen, jetzt, zufall = Math.random }
   const gut = [...coins.values()].filter((c) => kurse.has(c.adr) && grundfilter(c, jetzt));
   const sig = gut.filter((c) => signal(c, reihen.get(c.adr) || [])).sort((a, b) => b.vol5 - a.vol5);
   const kauf = sig.find((c) => kannKaufen(s, c.adr, jetzt));
-  if (kauf && jetzt - z.letzterKauf >= R.KAUFPAUSE && kontoWert(s, e) * R.ANTEIL >= R.MIN_EINSATZ && s.bar >= R.MIN_EINSATZ) {
+  // Kontrolle: gleicher Zeitpunkt, zufälliger anderer Coin. Ohne Alternative kauft keiner, sonst hinkt der Vergleich.
+  const frei = kauf ? gut.filter((c) => c !== kauf && kannKaufen(v, c.adr, jetzt)) : [];
+  if (kauf && (frei.length || pleite(v, e)) && jetzt - z.letzterKauf >= R.KAUFPAUSE && kontoWert(s, e) * R.ANTEIL >= R.MIN_EINSATZ && s.bar >= R.MIN_EINSATZ) {
     const auftrag = (c) => ({ adr: c.adr, sym: c.sym, liq: c.liq, ab: jetzt + R.VERZUG });
     s.wartend.push(auftrag(kauf)); z.letzterKauf = jetzt;
-    const frei = gut.filter((c) => kannKaufen(v, c.adr, jetzt)); // Kontrolle: gleicher Zeitpunkt, zufälliger Coin
     if (frei.length) v.wartend.push(auftrag(frei[Math.floor(zufall() * frei.length)]));
   }
   if (z.btcEur) {
