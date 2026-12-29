@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shitcoin-Spielgeld</title>
+<style>
+:root{--bg:#f6f5f1;--k:#fff;--t:#1c1b19;--g:#6a675f;--l:#dedbd2;--s:#b4460f;--z:#3d6fa8;--b:#77736a;--p:#1f7a45;--n:#b3261e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141412;--k:#1f1e1b;--t:#f0eee7;--g:#a5a196;--l:#36342f;--s:#f08a4b;--z:#7fb0e6;--b:#99958a;--p:#6cc38f;--n:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:16px 16px 48px}h1{font-size:20px;margin:0}h2{font-size:17px;margin:28px 0 8px}
+.g{color:var(--g);font-size:14px}.wert{font-size:44px;font-weight:700;line-height:1.1;margin:16px 0 4px;font-variant-numeric:tabular-nums}
+.p{color:var(--p)}.n{color:var(--n)}.karte{background:var(--k);border:1px solid var(--l);border-radius:12px;padding:4px 14px}
+.z{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--l)}.z:first-child{border:0}
+.z>div:first-child{min-width:0;overflow-wrap:anywhere}.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.punkt{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+.warn{border:1px solid var(--n);border-radius:12px;padding:10px 14px;margin:12px 0}svg{width:100%;height:auto;display:block}
+a{color:inherit}button{font:inherit;color:inherit;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:10px 14px;min-height:44px}
+ul{padding-left:20px}li{margin:4px 0}
+</style></head><body><main>
+<h1>Shitcoin-Spielgeld</h1><div class="g">Nur simuliert. Keine Wallet, kein echtes Geld.</div>
+<div id="app"><p>Lade Daten …</p></div>
+<h2>Regeln</h2><ul class="g" id="regeln"></ul>
+<button id="neu">Neu beginnen</button>
+</main><script type="module">
+import { R, kontoWert, posWert, pleite } from './logik.mjs';
+const $ = (s) => document.querySelector(s);
+const el = (t, k, ...i) => { const e = document.createElement(t); if (k) e.className = k; e.append(...i); return e; };
+const eur = (x, v) => (v && x > 0 ? '+' : '') + x.toLocaleString('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('-', '−') + ' €';
+const pro = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1).replace('-', '−') + ' %';
+const farbe = (x) => x > 0.0005 ? 'p' : x < -0.0005 ? 'n' : '';
+const zeit = (t) => new Date(t).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const dauer = (ms) => ms < 60000 ? `${Math.round(ms / 1000)} s` : `${(ms / 60000).toFixed(1)} min`;
+const zeile = (a, b, c, d, cls) => el('div', 'z', el('div', '', a, el('div', 'g', b)), el('div', 'r', c, el('div', cls || 'g', d)));
+const link = (p) => { const a = el('a', '', p.sym); a.href = 'https://dexscreener.com/solana/' + encodeURIComponent(p.adr); a.rel = 'noopener noreferrer'; a.target = '_blank'; return a; };
+$('#regeln').append(...[
+  `Start mit ${R.START_EUR} €. Pro Coin ${R.ANTEIL * 100} % des Kontos, höchstens ${R.MAX_POS} Coins gleichzeitig.`,
+  `Nur Solana-Coins, die 3 Minuten bis 7 Tage alt sind, mindestens ${R.MIN_LIQ / 1000}'000 $ Liquidität haben und Jupiters Sicherheitsangaben bestehen.`,
+  `Kauf, wenn der Kurs in 30 Sekunden mindestens ${R.ANSTIEG_30S * 100} % und in 60 Sekunden mindestens ${R.ANSTIEG_60S * 100} % steigt und die Käufe überwiegen.`,
+  `Verkauf bei +${R.ZIEL * 100} %, bei −${(-R.STOP * 100).toFixed(0)} %, bei ${R.NACHZIEH * 100} % unter dem Höchststand (ab +${R.NACHZIEH_AB * 100} %) oder nach ${R.MAX_HALTEN / 60000} Minuten.`,
+  `Jeder Auftrag wird frühestens ${R.VERZUG / 1000} Sekunden nach dem Signal zum dann gültigen Kurs ausgeführt.`,
+  `Kosten je Kauf oder Verkauf: ${R.GEBUEHR * 100} % Gebühr, ${R.RUTSCH * 100} % Kursabweichung und ${R.NETZ_EUR} € Netzgebühr (geschätzt).`,
+  'Der Zufalls-Bot kauft zum gleichen Zeitpunkt einen zufälligen Coin. Schlägt die Strategie ihn nicht, taugt sie nichts.',
+].map((t) => el('li', '', t)));
+function bild(v) {
+  const B = 640, Hh = 240, l = 40, werte = v.flatMap((p) => p.slice(1)).concat(R.START_EUR);
+  let lo = Math.min(...werte), hi = Math.max(...werte); const pad = Math.max(1, (hi - lo) * 0.1); lo -= pad; hi += pad;
+  const t0 = v[0][0], t1 = Math.max(v.at(-1)[0], t0 + 1), x = (t) => l + (t - t0) / (t1 - t0) * (B - l - 6), y = (w) => 10 + (hi - w) / (hi - lo) * (Hh - 34);
+  const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'); s.setAttribute('viewBox', `0 0 ${B} ${Hh}`); s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'Wertverlauf in Euro');
+  const add = (n, a, txt) => { const e = document.createElementNS(N, n); for (const k in a) e.setAttribute(k, a[k]); if (txt) e.textContent = txt; s.append(e); };
+  for (const w of [lo + pad, hi - pad]) add('text', { x: 0, y: y(w) + 6, 'font-size': 18, fill: 'var(--g)' }, w.toFixed(0));
+  add('line', { x1: l, x2: B - 6, y1: y(R.START_EUR), y2: y(R.START_EUR), stroke: 'var(--l)', 'stroke-dasharray': '4 4' });
+  [[3, '--b'], [2, '--z'], [1, '--s']].forEach(([i, f]) => add('polyline', { points: v.map((p) => `${x(p[0]).toFixed(1)},${y(p[i]).toFixed(1)}`).join(' '), fill: 'none', stroke: `var(${f})`, 'stroke-width': i === 1 ? 4 : 2.5, 'stroke-linejoin': 'round' }));
+  add('text', { x: l, y: Hh - 4, 'font-size': 18, fill: 'var(--g)' }, zeit(t0)); add('text', { x: B - 6, y: Hh - 4, 'font-size': 18, fill: 'var(--g)', 'text-anchor': 'end' }, zeit(v.at(-1)[0]));
+  return s;
+}
+let alle = false, sicherheit = 0;
+function zeige(z) {
+  const k = z.konten.strategie, w = kontoWert(k, z.eurUsd), zu = kontoWert(z.konten.zufall, z.eurUsd), b = R.START_EUR * z.btcEur / z.btcStart, q = (x) => x / R.START_EUR - 1;
+  const app = $('#app'), st = z.status, alt = (z.jetzt - st.letzterKurs) / 1000; app.replaceChildren();
+  app.append(el('div', 'wert', eur(w)), el('div', farbe(q(w)), pro(q(w)) + ` seit ${zeit(z.gestartet)}`), el('div', 'g', st.letzterKurs ? `Letzter Kurs vor ${Math.max(0, Math.round(alt))} Sekunden, Abfrage alle ${Math.round(st.takt / 1000)} s` : 'Warte auf die ersten Kurse'));
+  if (st.fehler) app.append(el('div', 'warn', 'Keine neuen Kurse: ' + st.fehler));
+  if (pleite(k, z.eurUsd)) app.append(el('div', 'warn', 'Das Spielgeld ist aufgebraucht. Der Bot kauft nichts mehr.'));
+  const vgl = (f, n, x) => { const p = el('span', 'punkt'); p.style.background = `var(${f})`; return zeile(el('span', '', p, n), '', eur(x), pro(q(x)), farbe(q(x))); };
+  const kv = el('div', 'karte'); if (z.verlauf.length > 1) kv.append(bild(z.verlauf)); kv.append(vgl('--s', 'Strategie', w), vgl('--z', 'Zufalls-Bot', zu), vgl('--b', 'Bitcoin halten', b));
+  app.append(el('h2', '', 'Vergleich'), kv);
+  const kp = el('div', 'karte'); for (const p of k.pos) { const g = posWert(p, z.eurUsd) - p.einsatz; kp.append(zeile(link(p), `seit ${zeit(p.seit)}`, eur(posWert(p, z.eurUsd)), pro(g / p.einsatz), farbe(g))); }
+  kp.append(zeile('Freies Spielgeld', '', eur(k.bar), '')); app.append(el('h2', '', `Offene Coins (${k.pos.length})`), kp);
+  const n = k.n, gew = k.gewonnen, vorKosten = w - R.START_EUR + k.kosten, s = el('div', 'karte');
+  s.append(zeile('Abgeschlossene Trades', '', String(n), n ? `${gew} mit Gewinn (${Math.round(gew / n * 100)} %)` : ''), zeile('Bezahlte Kosten', 'Gebühren und Kursabweichung', eur(k.kosten), ''), zeile('Ergebnis vor Kosten', 'So viel hätte die Strategie ohne Kosten gebracht', eur(vorKosten, 1), '', farbe(vorKosten)));
+  s.append(zeile('Suche gerade', '', `${st.beobachtet} Coins beobachtet`, `${st.signale} mit Signal`));
+  app.append(el('h2', '', 'Bilanz'), s);
+  if (n) { const kt = el('div', 'karte'), l = [...k.trades].reverse(); for (const x of alle ? l : l.slice(0, 10)) kt.append(zeile(link(x), `${zeit(x.bis)}, ${dauer(x.bis - x.von)}, ${x.grund}`, eur(x.gewinn, 1), pro(x.gewinn / x.einsatz), farbe(x.gewinn)));
+    app.append(el('h2', '', 'Letzte Trades'), kt); if (!alle && n > 10) { const bt = el('button', '', `Letzte ${k.trades.length} zeigen`); bt.style.marginTop = '10px'; bt.onclick = () => { alle = true; zeige(z); }; app.append(bt); } }
+}
+const app = $('#app');
+async function lade() {
+  try {
+    const a = await fetch('api/zustand'); if (!a.ok) throw 0;
+    const z = await a.json();
+    if (!z.eurUsd || !z.btcStart) app.replaceChildren(el('p', '', z.status.fehler ? 'Keine Verbindung: ' + z.status.fehler : 'Der Bot startet und sammelt Kurse …')); else zeige(z);
+  } catch { app.replaceChildren(el('div', 'warn', 'Der Bot antwortet nicht. Läuft die App in Home Assistant?')); }
+}
+$('#neu').onclick = async (e) => { // zweimal tippen statt Dialog, weil Dialoge in der HA-App fehlen können
+  if (Date.now() - sicherheit > 5000) { sicherheit = Date.now(); e.target.textContent = 'Wirklich alles löschen? Nochmals tippen'; setTimeout(() => { e.target.textContent = 'Neu beginnen'; }, 5000); return; }
+  sicherheit = 0; await fetch('api/neu', { method: 'POST' }); e.target.textContent = 'Neu beginnen'; lade();
+};
+lade(); setInterval(() => { if (!document.hidden) lade(); }, 3000);
+</script></body></html>
