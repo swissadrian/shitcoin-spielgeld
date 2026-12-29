@@ -4,9 +4,10 @@ import * as L from '../shitcoin_scalper/logik.mjs';
 const { R } = L, T = 1_800_000_000_000;
 const roh = (o = {}, a = {}) => ({ id: 'A', symbol: 'WUFF', liquidity: 1e5, fdv: 1e6, firstPool: { createdAt: new Date(T - 3_600_000).toISOString() },
   stats5m: { buyVolume: 20000, sellVolume: 9000, numBuys: 200, numSells: 100, numTraders: 80 }, audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 15, ...a }, ...o });
-const welt = (...ids) => ({ z: Object.assign(L.neuerZustand(T), { eurUsd: 1.2, btcEur: 40000 }), coins: new Map((ids.length ? ids : ['A']).map((id) => [id, L.leseCoin(roh({ id }))])), reihen: new Map(), t: T });
+const welt = (...ids) => ({ z: Object.assign(L.neuerZustand(T), { eurUsd: 1.2, btcEur: 40000 }), coins: new Map((ids.length ? ids : ['A', 'B']).map((id) => [id, L.leseCoin(roh({ id }))])), reihen: new Map(), t: T });
 function tick(w, preise, ms = 1000) {
   w.t += ms; const kurse = new Map();
+  if (w.coins.has('B')) preise = { B: 1, ...preise };
   for (const [a, p] of Object.entries(preise)) { kurse.set(a, { preis: p, liq: 1e5 }); if (!w.reihen.has(a)) w.reihen.set(a, []); L.merke(w.reihen.get(a), w.t, p); }
   return L.schritt(w.z, { kurse, coins: w.coins, reihen: w.reihen, jetzt: w.t, zufall: w.rnd || (() => 0) });
 }
@@ -47,6 +48,11 @@ test('Datenfehler wird ignoriert, Verschwinden nach 10 Minuten ist Totalverlust'
   tick(w, { A: 900 }); assert.equal(p.preis, kp); tick(w, { A: kp }); assert.equal(k.pos.length, 1);
   tick(w, {}); tick(w, {}, 9 * 60_000); assert.equal(k.pos.length, 1);
   tick(w, {}, 61_000); assert.equal(k.trades[0].grund, 'verschwunden'); assert.equal(k.trades[0].gewinn, -k.trades[0].einsatz);
+});
+test('Zufalls-Bot nimmt nie denselben Coin, ohne Alternative kauft keiner', () => {
+  const w = welt(); bisKauf(w); assert.equal(w.z.konten.zufall.pos[0].adr, 'B');
+  const w2 = welt('A'); for (let i = 0; i < 100; i++) tick(w2, { A: 1 + i * 0.001 });
+  assert.equal(w2.z.konten.strategie.pos.length + w2.z.konten.strategie.n, 0);
 });
 test('Unterbruch verwirft alten Kursverlauf', () => {
   const r = []; L.merke(r, T, 1); L.merke(r, T + 60_000, 2);
