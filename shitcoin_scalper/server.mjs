@@ -8,7 +8,7 @@ const DATEN = process.env.DATEN || '/data', DATEI = `${DATEN}/zustand.json`, ORT
 const lese = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const schluessel = String(lese(`${DATEN}/options.json`)?.jupiter_schluessel || '').trim();
 const TAKT = schluessel ? 1050 : 2100; // erlaubt sind 1 bzw. 0,5 Anfragen pro Sekunde
-const MAX_COINS = 100, APP = '2.1.0';
+const MAX_COINS = 100, APP = '2.1.1';
 let z = lese(DATEI), mem = neuesGedaechtnis();
 function archiv() { // alte Runde aufheben, höchstens 10 Dateien
   writeFileSync(`${DATEN}/archiv-${Date.now()}.json`, JSON.stringify(z));
