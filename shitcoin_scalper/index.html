@@ -19,12 +19,12 @@ ul{padding-left:20px}li{margin:4px 0}
 .btn{display:inline-flex;align-items:center;text-decoration:none;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:10px 14px;min-height:44px}textarea{width:100%;font:13px/1.4 ui-monospace,monospace;color:inherit;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:10px}
 .k{border-left:3px solid var(--z);padding-left:8px;margin-left:-11px}.f{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.f button[aria-pressed=true]{border-color:var(--s);color:var(--s)}
 </style></head><body><main>
-<h1>Shitcoin-Turnier</h1><div class="g">Nur simuliert. Keine Wallet, kein echtes Geld.</div>
+<h1>Shitcoin-Turnier, Runde 2</h1><div class="g">Nur simuliert. Keine Wallet, kein echtes Geld.</div>
 <div id="kopf"><p>Lade Daten …</p></div>
 <div class="f"><a class="btn" id="export" href="api/export" download>Export</a><button id="kopie">Kurzfassung kopieren</button></div>
 <textarea id="text" readonly hidden rows="12" aria-label="Kurzfassung"></textarea>
 <h2>Rangliste</h2>
-<div class="f" id="sort"></div>
+<div class="f" id="sort"></div><p class="g" id="hinweis"></p>
 <div class="karte" id="liste" hidden></div>
 <h2>So liest du die Rangliste</h2><ul class="g" id="regeln"></ul>
 <div class="f"><button id="neu">Neue Runde beginnen</button></div>
@@ -41,15 +41,15 @@ const dauer = (ms) => ms < 6e4 ? `${Math.round(ms / 1000)} s` : ms < 36e5 ? `${(
 const zeile = (a, b, c, d, cls) => el('div', 'z', el('div', '', a, b ? el('div', 'g', b) : null), el('div', 'r', c, d ? el('div', cls || 'g', d) : null));
 const link = (p) => { const a = el('a', '', p.sym); a.href = 'https://dexscreener.com/solana/' + encodeURIComponent(p.adr); a.rel = 'noopener noreferrer'; a.target = '_blank'; return a; };
 $('#regeln').append(...[
-  `Jede Strategie startet mit ${R.START} € und setzt ${R.EINSATZ} € pro Trade, höchstens ${R.MAX_POS} Coins gleichzeitig. Alle sehen dieselben Kurse.`,
-  'Die drei Zufalls-Bots (blauer Strich) kaufen blind. Eine Strategie muss den Zufalls-Bot mit gleicher Haltedauer klar schlagen.',
-  '«Vielversprechend» heisst: ab 100 Trades im Plus, auch ohne die 3 besten Trades, in beiden Hälften der Zeit und statistisch deutlich.',
-  'Bei so vielen Strategien liegt fast immer eine durch Glück vorne. Ein Sieger muss sich in einer neuen Runde nochmals beweisen.',
-  `Kosten je Kauf oder Verkauf: 0,3 bis 1,25 % Handelsgebühr je nach Grösse des Coins, 0,1 bis 0,5 % für Jupiter, ${R.RUTSCH * 100} % Kursabweichung, die eigene Wirkung auf den Kurs und ${R.NETZ} € Netzgebühr.`,
+  `Jede Strategie startet mit ${R.START} € und setzt höchstens ${R.ANTEIL * 100} % des Guthabens pro Trade. Mindestens ${R.RESERVE * 100} % bleiben frei, das sind höchstens ${R.MAX_POS} Coins gleichzeitig.`,
+  'Die drei Zufalls-Bots (blauer Strich) kaufen blind. Eine Strategie muss sie klar schlagen. Am besten vergleichst du den Schnitt pro Trade, denn er hängt nicht vom Einsatz ab.',
+  '«Vielversprechend» heisst: ab 200 Trades im Plus, auch ohne die 3 besten Trades, in beiden Hälften der Zeit und statistisch deutlich.',
+  `Kosten je Kauf oder Verkauf: 0,2 bis 1,1 % je nach Grösse des Coins (mit echten Jupiter-Angeboten gemessen), die eigene Wirkung auf den Kurs und ${R.NETZ} € Netzgebühr.`,
   'Springt ein Kurs auf mehr als das Dreifache, gilt er zuerst als Datenfehler. Lässt er sich nicht bestätigen, wird der Trade annulliert.',
   `Aufträge werden frühestens nach ${R.VERZUG / 1000} Sekunden ausgeführt, und jeder zehnte schlägt fehl.`,
 ].map((t) => el('li', '', t)));
-const SORT = { wert: ['Kontostand', (b) => b.n || b.offen ? b.wert : -1], schnitt: ['Schnitt pro Trade', (b) => b.n >= 10 ? b.schnitt : -9], vor: ['Vor Kosten', (b) => b.n || b.offen ? b.vorKosten : -999] };
+const SORT = { wert: ['Nach Kosten', (b) => b.n || b.offen ? b.wert : -1], vor: ['Vor Kosten', (b) => b.n || b.offen ? b.vorKosten : -999], schnitt: ['Schnitt pro Trade', (b) => b.n >= 10 ? b.schnitt : -9] };
+const HINWEIS = { wert: 'Kontostand nach allen Kosten. Nur dieser Wert entscheidet.', vor: 'Kontostand, wenn Handeln gratis wäre. Zeigt nur, ob das Signal etwas taugt.', schnitt: 'Durchschnittlicher Gewinn oder Verlust pro Trade, nach Kosten.' };
 let sort = 'wert', offen = null, konto = null, z = null, sicher = 0;
 for (const k in SORT) { const b = el('button', '', SORT[k][0]); b.onclick = () => { sort = k; zeige(); }; b.dataset.k = k; $('#sort').append(b); }
 function kurve(g) {
@@ -62,28 +62,30 @@ function kurve(g) {
   return s;
 }
 function details(s, b) {
-  const d = el('div', 'det', el('p', 'g', s.text)), gegen = STRATEGIEN.find((x) => x.kontrolle && x.dauer === s.dauer), v = z.bilanzen[gegen.id], a = s.aus;
-  if (konto?.gew?.length > 1) d.append(kurve(konto.gew));
+  const d = el('div', 'det', el('p', 'g', s.text)), gegen = STRATEGIEN.find((x) => x.id === s.gegen), v = gegen && z.bilanzen[gegen.id], a = s.aus;
+  if (konto?.eur?.length > 1) d.append(kurve(konto.eur));
   d.append(zeile('Trefferquote', '', b.n ? Math.round(b.quote * 100) + ' %' : '–'), zeile('Schnitt pro Trade', s.kontrolle ? '' : `${gegen.name}: ${v.n ? pro(v.schnitt) : '–'}`, b.n ? pro(b.schnitt) : '–'),
-    zeile('Ergebnis vor Kosten', '', eur(b.vorKosten, 1)), zeile('Kosten', '', eur(b.kosten)), b.annulliert ? zeile('Annulliert', 'wegen falscher Kurse', String(b.annulliert)) : '', zeile('Ohne die 3 besten Trades', '', eur(b.ohneBeste3, 1)), zeile('Erste und zweite Hälfte', '', `${eur(b.haelfte1, 1)} / ${eur(b.haelfte2, 1)}`),
-    zeile('Ausstieg', `Stop −${Math.round(a.stop * 100)} %${a.ziel ? `, Ziel +${Math.round(a.ziel * 100)} %` : ''}${a.stufen ? ', Mitzieh-Stop ' + a.stufen.map(([ab, l]) => `${Math.round(l * 100)} % unter dem Hoch${ab ? ` ab +${Math.round(ab * 100)} %` : ''}`).join(', ') + `, Verkauf nach ${a.flau[0]} min ohne Pump` : ''}${a.nachAb ? `, ab +${Math.round(a.nachAb * 100)} % Stop ${Math.round(a.nach * 100)} % unter dem Hoch` : ''}, höchstens ${a.max >= 60 ? a.max / 60 + ' h' : a.max + ' min'}`, ''));
+    zeile('Ergebnis vor Kosten', '', eur(b.vorKosten, 1)), zeile('Kosten', '', eur(b.kosten)), b.annulliert ? zeile('Annulliert', 'wegen falscher Kurse', String(b.annulliert)) : '', zeile('Schnitt ohne die 3 besten', '', b.n > 3 ? pro(b.ohneBeste3) : '–'), zeile('Schnitt erste und zweite Hälfte', '', b.n > 1 ? `${pro(b.haelfte1)} / ${pro(b.haelfte2)}` : '–'),
+    zeile('Ausstieg', `${a.anlauf ? `${a.anlauf * 60} Sekunden nur Notstop` : 'Stop'} −${Math.round(a.stop * 100)} %${a.ziel ? `, Ziel +${Math.round(a.ziel * 100)} %` : ''}${a.stufen ? ', Mitzieh-Stop ' + a.stufen.map(([ab, l]) => `${Math.round(l * 100)} % unter dem Hoch${ab ? ` ab +${Math.round(ab * 100)} %` : ''}`).join(', ') + (a.flau ? `, Verkauf nach ${a.flau[0]} min ohne Pump` : '') : ''}${a.nachAb ? `, ab +${Math.round(a.nachAb * 100)} % Stop ${Math.round(a.nach * 100)} % unter dem Hoch` : ''}, höchstens ${a.max >= 60 ? a.max / 60 + ' h' : a.max + ' min'}`, ''));
   if (konto) {
     for (const p of konto.pos) d.append(zeile(link(p), `offen seit ${zeit(p.seit)}`, pro(p.preis / p.kaufPreis - 1), 'vor Kosten'));
-    for (const t of [...konto.trades].reverse().slice(0, 15)) d.append(zeile(link(t), `${zeit(t.bis)}, ${dauer(t.bis - t.von)}, ${t.grund}`, eur(t.gewinn, 1), pro(t.gewinn / R.EINSATZ), farbe(t.gewinn)));
+    for (const t of [...konto.trades].reverse().slice(0, 15)) d.append(zeile(link(t), `${zeit(t.bis)}, ${dauer(t.bis - t.von)}, ${t.grund}`, eur(t.gewinn, 1), pro(t.gewinn / t.einsatz), farbe(t.gewinn)));
   } else d.append(el('p', 'g', 'Lade Trades …'));
   return d;
 }
 function zeige() {
   if (!z) return;
   document.querySelectorAll('#sort button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === sort));
+  $('#hinweis').textContent = HINWEIS[sort];
   const st = z.status, kopf = $('#kopf'); kopf.replaceChildren();
   if (st.fehler) kopf.append(el('div', 'warn', 'Keine neuen Kurse: ' + st.fehler));
   if (!z.eurUsd || !st.letzterKurs) { kopf.append(el('p', '', 'Der Bot startet und sammelt Kurse …')); return; }
   const bs = Object.values(z.bilanzen), strat = STRATEGIEN.filter((s) => !s.kontrolle), n = bs.reduce((a, b) => a + b.n, 0), plus = strat.filter((s) => z.bilanzen[s.id].wert > R.START).length;
-  kopf.append(el('div', 'wert', `${plus} von ${strat.length}`), el('div', '', 'Strategien im Plus'), el('div', 'g', `Seit ${zeit(z.gestartet)}, ${n} Trades, ${st.beobachtet} Coins, Kurs je Coin alle ${st.abstand} s`), el('div', 'g', `Zum Vergleich: Bitcoin halten ${pro(z.btc / z.btcStart - 1)}, SOL halten ${pro(z.sol / z.solStart - 1)}`));
+  kopf.append(el('div', 'wert', `${plus} von ${strat.length}`), el('div', '', 'Strategien im Plus, nach Kosten'), el('div', 'g', `Seit ${zeit(z.gestartet)}, ${n} Trades, ${st.beobachtet} Coins, Kurs je Coin alle ${st.abstand} s`), el('div', 'g', `Zum Vergleich: Bitcoin halten ${pro(z.btc / z.btcStart - 1)}, SOL halten ${pro(z.sol / z.solStart - 1)}`));
+  const cm = st.cmc; kopf.append(el('div', cm.fehler ? 'n' : 'g', 'CoinMarketCap: ' + (!cm.an ? 'kein Schlüssel eingetragen' : cm.fehler || `aktiv, ${cm.credits} Credits heute, ${cm.aufgefuellt} Verläufe ergänzt, ${cm.bestaetigt} Kurse geprüft`)));
   const l = $('#liste'); l.hidden = false;
   l.replaceChildren(...[...STRATEGIEN].sort((a, b) => SORT[sort][1](z.bilanzen[b.id]) - SORT[sort][1](z.bilanzen[a.id])).map((s, i) => {
-    const b = z.bilanzen[s.id], [u, uf] = urteil(b), wert = { wert: [eur(b.wert), b.wert / R.START - 1], schnitt: [b.n ? pro(b.schnitt) : '–', b.schnitt], vor: [eur(b.vorKosten, 1), b.vorKosten / R.START] }[sort];
+    const b = z.bilanzen[s.id], [u, uf] = urteil(b), wert = { wert: [eur(b.wert), b.wert / R.START - 1], schnitt: [b.n ? pro(b.schnitt) : '–', b.schnitt], vor: [eur(R.START + b.vorKosten), b.vorKosten / R.START] }[sort];
     const kn = el('button', '', el('span', 'rang', String(i + 1)), el('span', s.kontrolle ? 'k' : '', s.name, el('div', 'g', `${s.art}, ${b.n} Trades${b.offen ? `, ${b.offen} offen` : ''}`)), el('span', 'r', el('span', farbe(wert[1]), wert[0]), el('div', uf, s.kontrolle ? 'Vergleich' : u)));
     kn.setAttribute('aria-expanded', offen === s.id); kn.onclick = () => { offen = offen === s.id ? null : s.id; konto = null; zeige(); if (offen) ladeKonto(); };
     return el('div', 's', kn, offen === s.id ? details(s, b) : null);
@@ -98,7 +100,7 @@ function kurzfassung() {
   const f = (x) => x.toFixed(2), l = STRATEGIEN.map((s) => [s, z.bilanzen[s.id]]).sort((a, b) => b[1].wert - a[1].wert);
   return [`Shitcoin-Turnier (Spielgeld), Stand ${zeit(z.jetzt)}, Start ${zeit(z.gestartet)}`, `BTC ${pro(z.btc / z.btcStart - 1)}, SOL ${pro(z.sol / z.solStart - 1)}, ${z.status.beobachtet} Coins, unglaubwürdige Kurse: ${z.status.zweifel}`,
     'Name | Wert | Trades | Treffer | Schnitt | vor Kosten | ohne beste 3 | Hälften | t | offen | annulliert',
-    ...l.map(([s, b]) => [s.name, f(b.wert), b.n, Math.round(b.quote * 100) + '%', pro(b.schnitt), f(b.vorKosten), f(b.ohneBeste3), f(b.haelfte1) + '/' + f(b.haelfte2), f(b.t), b.offen, b.annulliert].join(' | '))].join('\n');
+    ...l.map(([s, b]) => [s.name, f(b.wert), b.n, Math.round(b.quote * 100) + '%', pro(b.schnitt), f(b.vorKosten), pro(b.ohneBeste3), pro(b.haelfte1) + ' / ' + pro(b.haelfte2), f(b.t), b.offen, b.annulliert].join(' | '))].join('\n');
 }
 $('#kopie').onclick = async (e) => {
   if (!z?.eurUsd) return;

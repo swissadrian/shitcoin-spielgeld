@@ -1,19 +1,18 @@
 // Turnier-Motor, reine Logik ohne Netzwerk. Alles ist Spielgeld: keine Wallet, kein privater Schlüssel, keine echte Order.
 const S = 1000, MIN = 60 * S, STD = 60 * MIN;
-export const VERSION = 5;
+export const VERSION = 6;
 export const R = {
-  START: 100, EINSATZ: 10, MAX_POS: 4, KAUFPAUSE: 10 * S, SPERRE: 15 * MIN,
-  VERZUG: 2 * S, FEHLSCHLAG: 0.1, RUTSCH: 0.005, NETZ: 0.03, WEG: 10 * MIN,
+  START: 100, ANTEIL: 0.15, RESERVE: 0.1, MIN_EINSATZ: 1, MAX_POS: 6, KAUFPAUSE: 10 * S, SPERRE: 15 * MIN,
+  VERZUG: 2 * S, FEHLSCHLAG: 0.1, NETZ: 0.03, WEG: 10 * MIN,
   MIN_LIQ: 5_000, MIN_VOL5: 1_000, MIN_TRADES5: 20, MIN_HAENDLER5: 10, MIN_ALTER: 3 * MIN, MAX_TOPHALTER: 30, MAX_ERSTELLER: 10,
 };
 export const SOL = 'So11111111111111111111111111111111111111112';
 const FEIN = 5 * MIN, BALKEN = 10 * S, MAX_BALKEN = 720, LUECKE = MIN, MAX_TRADES = 40, MAX_GEWINNE = 5000;
 
-// ---------- Kosten: Gebührentabelle von PumpSwap nach Marktwert (pump.fun/docs/fees), für alle Coins angewendet ----------
-const STUFEN = [[59e3, 1.25], [3e5, 1.2], [5e5, 1.15], [7e5, 1.1], [9e5, 1.05], [2e6, 1], [3e6, .95], [4e6, .9], [5e6, .85], [6e6, .8], [7e6, .75], [8e6, .7],
-  [9e6, .65], [1e7, .6], [1.1e7, .55], [1.2e7, .53], [1.3e7, .5], [1.4e7, .48], [1.5e7, .45], [1.6e7, .43], [1.7e7, .4], [1.8e7, .38], [1.9e7, .35], [2e7, .33]];
-export const gebuehr = (fdv, alterMs) => ((STUFEN.find(([g]) => fdv < g)?.[1] ?? 0.3) + (alterMs < 24 * STD ? 0.5 : 0.1)) / 100; // plus Jupiter
-const wirkung = (usd, liq) => R.RUTSCH + Math.min(0.9, usd / Math.max(1, liq / 2));
+// ---------- Kosten: am 1.1.2027 mit echten Jupiter-Angeboten an 58 Coins gemessen (Kauf und sofortiger Rückverkauf) ----------
+const STUFEN = [[1e5, 1.1], [5e5, 0.98], [2e6, 0.95], [1e7, 0.5]]; // Prozent je Weg, ohne die eigene Wirkung auf den Kurs
+export const gebuehr = (fdv) => (STUFEN.find(([g]) => fdv < g)?.[1] ?? 0.2) / 100;
+const wirkung = (usd, liq) => Math.min(0.9, usd / Math.max(1, liq / 2));
 
 // ---------- Coins ----------
 const z0 = (x) => Number.isFinite(Number(x)) ? Number(x) : 0;
@@ -34,6 +33,7 @@ export const GRUPPEN = {
   jung: (c, t) => t - c.erstellt <= 7 * 24 * STD && c.fdv <= 5e7,
   reif: (c, t) => t - c.erstellt >= 6 * STD && c.liq >= 3e4 && c.fdv <= 5e7,
   gross: (c) => c.fdv >= 5e6 && c.liq >= 2e5,
+  ab100k: (c, t) => c.fdv >= 1e5 && (GRUPPEN.jung(c, t) || GRUPPEN.gross(c)),
 };
 
 // ---------- Kursverlauf: fein (jede Abfrage, 5 Minuten) und Balken zu 10 Sekunden (2 Stunden) ----------
@@ -45,10 +45,20 @@ export function nimmKurs(r, c, q, t) {
     r.sperre = t + 30 * MIN;
     if (r.v && q.preis / r.v.p <= 2 && q.preis / r.v.p >= 0.5) r.v.n++; else r.v = { p: q.preis, seit: t, n: 1 };
     const echt = f < 1 ? r.v.n >= 2 && (q.liq <= (r.liq || 0) * 0.8 || (r.v.n >= 5 && t - r.v.seit >= 10 * S)) : r.v.n >= 5 && t - r.v.seit >= MIN && q.liq >= (r.liq || 0) * Math.sqrt(f) * 0.5 && c?.preis / q.preis >= 0.5 && c?.preis / q.preis <= 2;
-    if (!echt) return false;
+    if (!echt && !(r.cmc && t - r.cmc.t <= 30 * S && r.cmc.p / q.preis > 0.75 && r.cmc.p / q.preis < 1.33)) return false; // oder CoinMarketCap bestätigt ihn
   }
   delete r.v; r.liq = q.liq; merke(r, t, q.preis); q.geprueft = true;
   return true;
+}
+// Kerzen zu 5 Sekunden [o, h, l, c, v, zeit] vor den ersten eigenen Kurs setzen, damit der Verlauf sofort reicht
+export function fuelleAuf(r, kerzen) {
+  const erster = r.fein[0]; if (!erster || r.v || r.b.length * BALKEN >= FEIN) return false;
+  const k = kerzen.filter((x) => x[3] > 0 && x[5] + 5 * S < erster[0]).sort((a, b) => a[5] - b[5]);
+  if (k.length < 2 || Math.abs(k.at(-1)[3] / erster[1] - 1) > 0.1 || erster[0] - k.at(-1)[5] > 2 * MIN) return false;
+  const neu = neueReihe(), alt = r.fein; let i = 0, c = null;
+  for (let t = k[0][5] + 5 * S; t < erster[0]; t += 5 * S) { while (i < k.length && k[i][5] + 5 * S <= t) c = k[i++][3]; merke(neu, t, c); } // ohne Handel bleibt der Kurs stehen
+  for (const [t, p] of alt) merke(neu, t, p);
+  r.fein = neu.fein; r.b = neu.b; return true;
 }
 export const neueReihe = () => ({ fein: [], b: [] });
 export function merke(r, t, p) {
@@ -85,33 +95,37 @@ export function kennzahlen(c, r, t, sol) {
 }
 
 // ---------- Konten ----------
-export const neuesKonto = () => ({ bar: R.START, pos: [], wart: [], trades: [], gew: [], sperre: {}, kosten: 0, n: 0, sieg: 0, letzter: 0 });
+export const neuesKonto = () => ({ bar: R.START, pos: [], wart: [], trades: [], gew: [], eur: [], sperre: {}, kosten: 0, n: 0, sieg: 0, letzter: 0 });
 export const neuerZustand = (jetzt, liste) => ({ version: VERSION, gestartet: jetzt, eurUsd: null, btc: null, btcStart: null, sol: null, solStart: null, konten: Object.fromEntries(liste.map((s) => [s.id, neuesKonto()])) });
 export const neuesGedaechtnis = () => ({ signale: [], stops: [] });
 export const posWert = (p, eurUsd) => p.menge * p.preis / eurUsd;
 export const kontoWert = (k, eurUsd) => k.bar + k.pos.reduce((s, p) => s + posWert(p, eurUsd), 0);
-export const pleite = (k) => k.bar < R.EINSATZ && !k.pos.length;
+// Höchstens 15 % des Guthabens pro Trade, 10 % bleiben immer frei. Reicht es nicht für den halben Einsatz, wird nicht gekauft.
+export function einsatz(k, eurUsd) { const w = kontoWert(k, eurUsd), soll = w * R.ANTEIL, e = Math.min(soll, k.bar - w * R.RESERVE); return e >= R.MIN_EINSATZ && e >= soll / 2 ? e : 0; }
+export const pleite = (k) => !k.pos.length && k.bar * R.ANTEIL < R.MIN_EINSATZ;
 
 export function kaufe(k, w, q, eurUsd, t) {
-  if (k.bar < R.EINSATZ || !(q.preis > 0)) return null;
-  const c = w.c, g = gebuehr(c.fdv, t - c.erstellt), usd = (R.EINSATZ - R.NETZ) * (1 - g) * eurUsd, menge = usd / (q.preis * (1 + wirkung(usd, q.liq)));
-  k.bar -= R.EINSATZ; k.kosten += R.EINSATZ - menge * q.preis / eurUsd;
-  const p = { adr: w.adr, sym: c.sym, fdv: c.fdv, erstellt: c.erstellt, menge, preis: q.preis, kaufPreis: q.preis, hoch: q.preis, liq: q.liq, seit: t };
+  const e = einsatz(k, eurUsd); if (!e || !(q.preis > 0)) return null;
+  const c = w.c, g = gebuehr(c.fdv), usd = (e - R.NETZ) * (1 - g) * eurUsd, menge = usd / (q.preis * (1 + wirkung(usd, q.liq)));
+  k.bar -= e; k.kosten += e - menge * q.preis / eurUsd;
+  const p = { adr: w.adr, sym: c.sym, fdv: c.fdv, erstellt: c.erstellt, einsatz: e, menge, preis: q.preis, kaufPreis: q.preis, hoch: q.preis, liq: q.liq, seit: t };
   k.pos.push(p); return p;
 }
 export function verkaufe(k, p, eurUsd, t, grund) {
-  const usd = p.menge * p.preis, brutto = usd / eurUsd, weg = grund === 'verschwunden', g = gebuehr(p.fdv * p.preis / p.kaufPreis, t - p.erstellt);
-  const erloes = weg ? 0 : Math.max(0, usd / (1 + usd / Math.max(1, p.liq / 2)) * (1 - R.RUTSCH) * (1 - g) / eurUsd - R.NETZ); // nie mehr, als im Pool liegt
+  const usd = p.menge * p.preis, brutto = usd / eurUsd, weg = grund === 'verschwunden', g = gebuehr(p.fdv * p.preis / p.kaufPreis);
+  const erloes = weg ? 0 : Math.max(0, usd / (1 + usd / Math.max(1, p.liq / 2)) * (1 - g) / eurUsd - R.NETZ); // nie mehr, als im Pool liegt
   if (!weg) k.kosten += brutto - erloes;
   k.bar += erloes; k.pos = k.pos.filter((x) => x !== p); k.sperre[p.adr] = t + R.SPERRE;
-  const gewinn = erloes - R.EINSATZ, tr = { adr: p.adr, sym: p.sym, von: p.seit, bis: t, gewinn: Math.round(gewinn * 1000) / 1000, grund, kp: p.kaufPreis, vp: p.preis, hoch: p.hoch, liq: Math.round(p.liq), fdv: Math.round(p.fdv), alter: Math.round((p.seit - p.erstellt) / MIN) };
+  const gewinn = erloes - p.einsatz, tr = { adr: p.adr, sym: p.sym, von: p.seit, bis: t, einsatz: Math.round(p.einsatz * 1000) / 1000, gewinn: Math.round(gewinn * 1000) / 1000, grund, kp: p.kaufPreis, vp: p.preis, hoch: p.hoch, liq: Math.round(p.liq), fdv: Math.round(p.fdv), alter: Math.round((p.seit - p.erstellt) / MIN) };
   k.n++; if (gewinn > 0) k.sieg++;
-  k.gew.push(tr.gewinn); if (k.gew.length > MAX_GEWINNE) k.gew.shift();
+  k.gew.push(Math.round(gewinn / p.einsatz * 1e5) / 1e5); k.eur.push(tr.gewinn); // Anteil vom Einsatz und Euro
+  if (k.gew.length > MAX_GEWINNE) { k.gew.shift(); k.eur.shift(); }
   k.trades.push(tr); if (k.trades.length > MAX_TRADES) k.trades.shift();
   return tr;
 }
 export function ausstieg(s, p, K, t) {
   const g = p.preis / p.kaufPreis - 1, x = s.aus;
+  if (x.anlauf && t - p.seit < x.anlauf * MIN) return g <= -x.notstop ? 'Notstop' : null; // am Anfang viel Luft
   if (g <= -x.stop) return 'Stop';
   if (x.stufen) { // mitziehender Stop: steigt mit dem Hoch, sinkt nie. Je grösser der Gewinn, desto mehr Luft.
     const h = p.hoch / p.kaufPreis - 1, luft = x.stufen.findLast(([ab]) => h >= ab)[1];
@@ -128,7 +142,7 @@ export function ausstieg(s, p, K, t) {
 // Bleibt ein Kurs 10 Minuten unglaubwürdig, wird der Trade annulliert: Einsatz zurück, zählt nicht.
 function zweifel(k, p, t) {
   p.zweifelSeit ??= t;
-  if (t - p.zweifelSeit >= R.WEG) { k.bar += R.EINSATZ; k.pos = k.pos.filter((x) => x !== p); k.sperre[p.adr] = t + STD; k.annulliert = (k.annulliert || 0) + 1; }
+  if (t - p.zweifelSeit >= R.WEG) { k.bar += p.einsatz; k.pos = k.pos.filter((x) => x !== p); k.sperre[p.adr] = t + STD; k.annulliert = (k.annulliert || 0) + 1; }
 }
 function bestand(z, s, k, kurse, K, t, mem, zufall, verkauft, reihen) {
   for (const p of [...k.pos]) {
@@ -156,7 +170,7 @@ function bestand(z, s, k, kurse, K, t, mem, zufall, verkauft, reihen) {
     if (t < w.ab) continue;
     if (!q) { if (t > w.ab + 30 * S) raus(); continue; }
     raus();
-    if (k.bar < R.EINSATZ) continue;
+    if (!einsatz(k, z.eurUsd)) continue;
     if (zufall() < R.FEHLSCHLAG) { k.bar -= R.NETZ; k.kosten += R.NETZ; k.fehl = (k.fehl || 0) + R.NETZ; continue; }
     kaufe(k, w, q, z.eurUsd, t);
   }
@@ -176,7 +190,7 @@ export function schritt(z, liste, { kurse, coins, reihen, t, mem, zufall = Math.
     if (s.kontrolle) kand = kand.length && zufall() < dt / (s.alle * MIN) ? [kand[Math.floor(zufall() * kand.length)]] : [];
     else kand = kand.filter((x) => s.ein(x, mem)).sort((a, b) => b.c.vol5 - a.c.vol5);
     if (!s.kontrolle && !s.folgt) for (const x of kand) neu.push({ t, adr: x.c.adr, s: s.id });
-    if (t - k.letzter < R.KAUFPAUSE || k.bar < R.EINSATZ * (1 + k.wart.length) || k.pos.length + k.wart.length >= R.MAX_POS) continue;
+    if (t - k.letzter < R.KAUFPAUSE || !einsatz(k, z.eurUsd) || k.pos.length + k.wart.length >= R.MAX_POS) continue;
     const x = kand.find((x) => !(k.sperre[x.c.adr] > t) && ![...k.pos, ...k.wart].some((p) => p.adr === x.c.adr));
     if (!x) continue;
     const w = { adr: x.c.adr, c: { sym: x.c.sym, fdv: x.fdv, erstellt: x.c.erstellt }, preis: x.p, ab: t + R.VERZUG };
@@ -189,14 +203,14 @@ export function schritt(z, liste, { kurse, coins, reihen, t, mem, zufall = Math.
 // ---------- Auswertung ----------
 export function bilanz(k, eurUsd) {
   const g = k.gew, n = g.length, sum = g.reduce((a, x) => a + x, 0), m = n ? sum / n : 0, sd = n > 1 ? Math.sqrt(g.reduce((a, x) => a + (x - m) ** 2, 0) / (n - 1)) : 0;
-  const h = Math.floor(n / 2), su = (a) => a.reduce((x, y) => x + y, 0), wert = kontoWert(k, eurUsd);
-  return { wert, n: k.n, quote: k.n ? k.sieg / k.n : 0, schnitt: m / R.EINSATZ, t: sd > 0 ? m / (sd / Math.sqrt(n)) : 0, kosten: k.kosten, vorKosten: wert - R.START + k.kosten,
-    ohneBeste3: sum - su([...g].sort((a, b) => b - a).slice(0, 3)), haelfte1: su(g.slice(0, h)), haelfte2: su(g.slice(h)), offen: k.pos.length, annulliert: k.annulliert || 0, pleite: pleite(k) };
+  const h = Math.floor(n / 2), mi = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0, wert = kontoWert(k, eurUsd);
+  return { wert, n: k.n, quote: k.n ? k.sieg / k.n : 0, schnitt: m, t: sd > 0 ? m / (sd / Math.sqrt(n)) : 0, kosten: k.kosten, vorKosten: wert - R.START + k.kosten,
+    ohneBeste3: mi([...g].sort((a, b) => b - a).slice(3)), haelfte1: mi(g.slice(0, h)), haelfte2: mi(g.slice(h)), offen: k.pos.length, annulliert: k.annulliert || 0, pleite: pleite(k) };
 }
 export function urteil(b) {
   if (b.pleite) return ['aufgebraucht', 'n'];
-  if (b.n < 100) return ['zu früh', 'g'];
+  if (b.n < 200) return ['zu früh', 'g'];
   if (b.wert <= R.START) return ['im Minus', 'n'];
-  if (b.ohneBeste3 > 0 && b.haelfte1 > 0 && b.haelfte2 > 0 && b.t >= 3) return ['vielversprechend', 'p']; // streng, weil 25 gleichzeitig antreten
+  if (b.ohneBeste3 > 0 && b.haelfte1 > 0 && b.haelfte2 > 0 && b.t >= 3) return ['vielversprechend', 'p'];
   return ['im Plus, unsicher', 'g'];
 }
